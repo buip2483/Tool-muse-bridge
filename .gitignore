@@ -1,0 +1,5 @@
+dist/
+relay_data/
+muse_queue/
+*.exe
+.env

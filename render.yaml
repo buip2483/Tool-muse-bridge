@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: musestudio-bridge-relay
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: BRIDGE_TOKEN
+        generateValue: true
+      - key: BRIDGE_HEARTBEAT_SECS
+        value: "25"
