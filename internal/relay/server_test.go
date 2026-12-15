@@ -3,8 +3,11 @@ package relay_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -396,5 +399,46 @@ func TestRelayMultiAccountRoutingAndIsolation(t *testing.T) {
 	toTool := readUntilType(t, toolConn, protocol.TypeJobResult, 2*time.Second)
 	if toTool.JobID != "job-m1" || toTool.SourceDevice != "MUSE_01" {
 		t.Fatalf("expected source_device=MUSE_01 at tool, got %#v", toTool)
+	}
+}
+
+func TestRelayDownloadsEndpoint(t *testing.T) {
+	dlDir := t.TempDir()
+	binPath := filepath.Join(dlDir, "muse-bridge-listener-linux-amd64")
+	if err := os.WriteFile(binPath, []byte("ELF_MOCK"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := relay.NewServer(relay.Config{
+		SharedToken:  "tok",
+		DownloadsDir: dlDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.CloseAll()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/downloads/muse-bridge-listener-linux-amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for allowed binary, got %d", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "ELF_MOCK" {
+		t.Fatalf("unexpected body: %q", string(body))
+	}
+
+	// Disallowed / traversal path must 404
+	badResp, err := http.Get(ts.URL + "/downloads/../secret.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer badResp.Body.Close()
+	if badResp.StatusCode != http.StatusNotFound && badResp.StatusCode != http.StatusMovedPermanently {
+		t.Fatalf("expected 404 for disallowed file, got %d", badResp.StatusCode)
 	}
 }

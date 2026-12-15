@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ type Config struct {
 	RevokedDevices map[string]bool
 	Heartbeat      time.Duration
 	DataDir        string
+	DownloadsDir   string
 }
 
 type peerConn struct {
@@ -59,7 +62,44 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/downloads/", s.handleDownloads)
 	return mux
+}
+
+var allowedDownloads = map[string]bool{
+	"muse-bridge-listener-linux-amd64":       true,
+	"muse-bridge-listener-linux-arm64":       true,
+	"muse-bridge-listener-windows-amd64.exe": true,
+}
+
+func (s *Server) handleDownloads(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/downloads/")
+	if !allowedDownloads[name] {
+		http.NotFound(w, r)
+		return
+	}
+	candidates := []string{}
+	if strings.TrimSpace(s.cfg.DownloadsDir) != "" {
+		candidates = append(candidates, filepath.Join(s.cfg.DownloadsDir, name))
+	}
+	candidates = append(candidates,
+		filepath.Join("/usr/local/share/muse-bridge-downloads", name),
+		filepath.Join(".", "dist", name),
+	)
+	for _, fullPath := range candidates {
+		info, err := os.Stat(fullPath)
+		if err == nil && !info.IsDir() {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", "attachment; filename=\""+name+"\"")
+			http.ServeFile(w, r, fullPath)
+			return
+		}
+	}
+	http.NotFound(w, r)
 }
 
 func (s *Server) onlineMuseDevicesLocked() []string {

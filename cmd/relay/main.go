@@ -49,6 +49,7 @@ func main() {
 	museToken := flag.String("muse-token", os.Getenv("BRIDGE_MUSE_TOKEN"), "Optional muse-only token")
 	revoked := flag.String("revoked-devices", os.Getenv("BRIDGE_REVOKED_DEVICES"), "Comma-separated revoked device IDs")
 	dataDir := flag.String("data-dir", os.Getenv("BRIDGE_DATA_DIR"), "Optional durable queue directory")
+	downloadsDir := flag.String("downloads-dir", os.Getenv("BRIDGE_DOWNLOADS_DIR"), "Optional directory serving prebuilt listener binaries at /downloads/")
 	hbSecs := flag.Int("heartbeat-secs", defaultHB, "WebSocket heartbeat interval in seconds")
 	tlsCert := flag.String("tls-cert", os.Getenv("TLS_CERT_FILE"), "Optional TLS cert file")
 	tlsKey := flag.String("tls-key", os.Getenv("TLS_KEY_FILE"), "Optional TLS key file")
@@ -65,6 +66,7 @@ func main() {
 		RevokedDevices: parseRevoked(*revoked),
 		Heartbeat:      time.Duration(*hbSecs) * time.Second,
 		DataDir:        *dataDir,
+		DownloadsDir:   *downloadsDir,
 	})
 	if err != nil {
 		log.Fatalf("init relay failed: %v", err)
