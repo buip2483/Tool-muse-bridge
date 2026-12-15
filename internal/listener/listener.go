@@ -349,6 +349,9 @@ func (l *Listener) flushOutbox(ctx context.Context, conn *ws.Conn) error {
 		if env.SentAt == "" {
 			env.SentAt = protocol.NowRFC3339()
 		}
+		if env.SourceDevice == "" {
+			env.SourceDevice = l.cfg.DeviceID
+		}
 
 		ch := make(chan protocol.AckPayload, 1)
 		l.ackMu.Lock()
@@ -440,6 +443,7 @@ func (l *Listener) processInboxOnce() {
 		cmd = exec.Command("sh", "-c", l.cfg.WakeCmd)
 	}
 	cmd.Env = append(os.Environ(),
+		"MUSE_DEVICE_ID="+l.cfg.DeviceID,
 		"MUSE_INBOX_DIR="+l.inboxDir,
 		"MUSE_OUTBOX_DIR="+l.outboxDir,
 		"MUSE_PENDING_COUNT="+strconv.Itoa(len(files)),
@@ -485,16 +489,18 @@ func (l *Listener) runMockJob(name string) {
 
 	emitStatus := func(stage string, progress int, msg string) {
 		p, _ := json.Marshal(map[string]any{
-			"stage":    stage,
-			"progress": progress,
-			"message":  msg,
+			"stage":         stage,
+			"progress":      progress,
+			"message":       msg,
+			"source_device": l.cfg.DeviceID,
 		})
 		_ = l.writeOutboxEnvelope(protocol.Envelope{
-			ID:      protocol.NewID("st"),
-			Type:    protocol.TypeJobStatus,
-			JobID:   jobID,
-			SentAt:  protocol.NowRFC3339(),
-			Payload: p,
+			ID:           protocol.NewID("st"),
+			Type:         protocol.TypeJobStatus,
+			JobID:        jobID,
+			SourceDevice: l.cfg.DeviceID,
+			SentAt:       protocol.NowRFC3339(),
+			Payload:      p,
 		})
 	}
 
@@ -515,13 +521,15 @@ func (l *Listener) runMockJob(name string) {
 		"duration_secs":  30.0,
 		"caption_tagged": "<caption>Video mô phỏng từ Muse Bridge #mock</caption>",
 		"caption_plain":  "Video mô phỏng từ Muse Bridge #mock",
+		"source_device":  l.cfg.DeviceID,
 	})
 	_ = l.writeOutboxEnvelope(protocol.Envelope{
-		ID:      protocol.NewID("res"),
-		Type:    protocol.TypeJobResult,
-		JobID:   jobID,
-		SentAt:  protocol.NowRFC3339(),
-		Payload: resPayload,
+		ID:           protocol.NewID("res"),
+		Type:         protocol.TypeJobResult,
+		JobID:        jobID,
+		SourceDevice: l.cfg.DeviceID,
+		SentAt:       protocol.NowRFC3339(),
+		Payload:      resPayload,
 	})
 	_ = os.Rename(proc, filepath.Join(l.sentDir, "in_"+name))
 }

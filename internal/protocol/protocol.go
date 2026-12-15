@@ -15,18 +15,21 @@ const (
 	TypeJobResult    = "job_result"
 	TypeJobFailed    = "job_failed"
 	TypeCaptionReady = "caption_ready"
+	TypePresence     = "presence"
 	TypePing         = "ping"
 	TypePong         = "pong"
 	TypeAck          = "ack"
 )
 
 type Envelope struct {
-	ID        string          `json:"id"`
-	Type      string          `json:"type"`
-	JobID     string          `json:"job_id,omitempty"`
-	SentAt    string          `json:"sent_at,omitempty"`
-	ExpiresAt string          `json:"expires_at,omitempty"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	JobID        string          `json:"job_id,omitempty"`
+	TargetDevice string          `json:"target_device,omitempty"`
+	SourceDevice string          `json:"source_device,omitempty"`
+	SentAt       string          `json:"sent_at,omitempty"`
+	ExpiresAt    string          `json:"expires_at,omitempty"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
 }
 
 type AckPayload struct {
@@ -36,9 +39,17 @@ type AckPayload struct {
 }
 
 type PongPayload struct {
-	ToolOnline bool   `json:"tool_online"`
-	MuseOnline bool   `json:"muse_online"`
-	ServerTime string `json:"server_time"`
+	ToolOnline        bool     `json:"tool_online"`
+	MuseOnline        bool     `json:"muse_online"`
+	OnlineMuseDevices []string `json:"online_muse_devices,omitempty"`
+	ServerTime        string   `json:"server_time"`
+}
+
+type PresencePayload struct {
+	ToolOnline        bool     `json:"tool_online"`
+	MuseOnline        bool     `json:"muse_online"`
+	OnlineMuseDevices []string `json:"online_muse_devices,omitempty"`
+	ServerTime        string   `json:"server_time"`
 }
 
 func NewID(prefix string) string {

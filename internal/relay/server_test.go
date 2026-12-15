@@ -58,13 +58,9 @@ func TestRelayAuthAndRevocation(t *testing.T) {
 	if err := toolConn.WriteText(pingRaw); err != nil {
 		t.Fatal(err)
 	}
-	pongRaw, err := toolConn.ReadText()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pong protocol.Envelope
-	if err := json.Unmarshal(pongRaw, &pong); err != nil || pong.Type != protocol.TypePong || pong.ID != "p1" {
-		t.Fatalf("unexpected pong: %s", string(pongRaw))
+	pong := readUntilType(t, toolConn, protocol.TypePong, 2*time.Second)
+	if pong.ID != "p1" {
+		t.Fatalf("unexpected pong: %#v", pong)
 	}
 
 	hResp, err := http.Get(ts.URL + "/health")
@@ -110,12 +106,7 @@ func TestRelayPersistenceDedupAndExpiry(t *testing.T) {
 	if err := toolConn.WriteText(raw); err != nil {
 		t.Fatal(err)
 	}
-	ackRaw, err := toolConn.ReadText()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ackEnv protocol.Envelope
-	_ = json.Unmarshal(ackRaw, &ackEnv)
+	ackEnv := readUntilType(t, toolConn, protocol.TypeAck, 2*time.Second)
 	var ackPayload protocol.AckPayload
 	_ = json.Unmarshal(ackEnv.Payload, &ackPayload)
 	if ackPayload.Status != "received" {
@@ -124,9 +115,8 @@ func TestRelayPersistenceDedupAndExpiry(t *testing.T) {
 
 	// Duplicate send -> duplicate ack
 	_ = toolConn.WriteText(raw)
-	dupRaw, _ := toolConn.ReadText()
-	_ = json.Unmarshal(dupRaw, &ackEnv)
-	_ = json.Unmarshal(ackEnv.Payload, &ackPayload)
+	dupEnv := readUntilType(t, toolConn, protocol.TypeAck, 2*time.Second)
+	_ = json.Unmarshal(dupEnv.Payload, &ackPayload)
 	if ackPayload.Status != "duplicate" {
 		t.Fatalf("expected duplicate ack, got %#v", ackPayload)
 	}
@@ -141,9 +131,8 @@ func TestRelayPersistenceDedupAndExpiry(t *testing.T) {
 	}
 	expRaw, _ := json.Marshal(expEnv)
 	_ = toolConn.WriteText(expRaw)
-	expAckRaw, _ := toolConn.ReadText()
-	_ = json.Unmarshal(expAckRaw, &ackEnv)
-	_ = json.Unmarshal(ackEnv.Payload, &ackPayload)
+	expAckEnv := readUntilType(t, toolConn, protocol.TypeAck, 2*time.Second)
+	_ = json.Unmarshal(expAckEnv.Payload, &ackPayload)
 	if ackPayload.Status != "expired" {
 		t.Fatalf("expected expired ack, got %#v", ackPayload)
 	}
@@ -271,5 +260,141 @@ func TestEndToEndRelayWithMockListener(t *testing.T) {
 	}
 	if !gotResult {
 		t.Fatal("did not receive job_result from mock listener")
+	}
+}
+
+func readUntilType(t *testing.T, conn *ws.Conn, wantType string, timeout time.Duration) protocol.Envelope {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(deadline)
+		raw, err := conn.ReadText()
+		if err != nil {
+			t.Fatalf("readUntilType(%s) failed: %v", wantType, err)
+		}
+		var env protocol.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			continue
+		}
+		if env.Type == wantType {
+			return env
+		}
+	}
+	t.Fatalf("timed out waiting for %s", wantType)
+	return protocol.Envelope{}
+}
+
+func TestRelayMultiAccountRoutingAndIsolation(t *testing.T) {
+	srv, err := relay.NewServer(relay.Config{
+		SharedToken: "multi-tok",
+		DataDir:     t.TempDir(),
+		Heartbeat:   2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.CloseAll()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx := context.Background()
+	hdr := http.Header{"Authorization": {"Bearer multi-tok"}}
+
+	toolConn, _, err := ws.Dial(ctx, toWSURL(ts.URL, "tool", "win-1"), hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer toolConn.Close()
+	_ = readUntilType(t, toolConn, protocol.TypePresence, 2*time.Second)
+
+	m1Conn, _, err := ws.Dial(ctx, toWSURL(ts.URL, "muse", "MUSE_01"), hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m1Conn.Close()
+	_ = readUntilType(t, toolConn, protocol.TypePresence, 2*time.Second)
+
+	m2Conn, _, err := ws.Dial(ctx, toWSURL(ts.URL, "muse", "MUSE_02"), hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2Conn.Close()
+	presEnv := readUntilType(t, toolConn, protocol.TypePresence, 2*time.Second)
+	var pres protocol.PresencePayload
+	_ = json.Unmarshal(presEnv.Payload, &pres)
+	if len(pres.OnlineMuseDevices) != 2 || pres.OnlineMuseDevices[0] != "MUSE_01" || pres.OnlineMuseDevices[1] != "MUSE_02" {
+		t.Fatalf("unexpected online muse devices: %#v", pres.OnlineMuseDevices)
+	}
+
+	// /health reflects muse_count == 2 and both devices
+	hResp, err := http.Get(ts.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hResp.Body.Close()
+	var health map[string]any
+	_ = json.NewDecoder(hResp.Body).Decode(&health)
+	if health["muse_count"] != float64(2) {
+		t.Fatalf("expected muse_count=2, got %#v", health)
+	}
+
+	// Targeted job for MUSE_01 goes ONLY to MUSE_01
+	job1Raw, _ := json.Marshal(protocol.Envelope{
+		ID:           "msg-m1",
+		Type:         protocol.TypeJobSubmit,
+		JobID:        "job-m1",
+		TargetDevice: "MUSE_01",
+		SentAt:       protocol.NowRFC3339(),
+		Payload:      json.RawMessage(`{"account_bridge_id":"MUSE_01"}`),
+	})
+	_ = toolConn.WriteText(job1Raw)
+	_ = readUntilType(t, toolConn, protocol.TypeAck, 2*time.Second)
+
+	gotM1 := readUntilType(t, m1Conn, protocol.TypeJobSubmit, 2*time.Second)
+	if gotM1.JobID != "job-m1" || gotM1.TargetDevice != "MUSE_01" {
+		t.Fatalf("unexpected envelope at MUSE_01: %#v", gotM1)
+	}
+
+	// Targeted job for offline MUSE_03 stays queued and must NOT hit MUSE_01 or MUSE_02
+	job3Raw, _ := json.Marshal(protocol.Envelope{
+		ID:           "msg-m3",
+		Type:         protocol.TypeJobSubmit,
+		JobID:        "job-m3",
+		TargetDevice: "MUSE_03",
+		SentAt:       protocol.NowRFC3339(),
+		Payload:      json.RawMessage(`{"account_bridge_id":"MUSE_03"}`),
+	})
+	_ = toolConn.WriteText(job3Raw)
+	_ = readUntilType(t, toolConn, protocol.TypeAck, 2*time.Second)
+
+	_ = m2Conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if stray, err := m2Conn.ReadText(); err == nil {
+		t.Fatalf("MUSE_02 should NOT receive jobs for MUSE_01 or MUSE_03, got: %s", string(stray))
+	}
+
+	// When MUSE_03 connects later, it receives job-m3 immediately
+	m3Conn, _, err := ws.Dial(ctx, toWSURL(ts.URL, "muse", "MUSE_03"), hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m3Conn.Close()
+	gotM3 := readUntilType(t, m3Conn, protocol.TypeJobSubmit, 2*time.Second)
+	if gotM3.JobID != "job-m3" {
+		t.Fatalf("expected job-m3 at MUSE_03, got %#v", gotM3)
+	}
+
+	// MUSE_01 replies -> arrives at tool with SourceDevice == MUSE_01
+	resRaw, _ := json.Marshal(protocol.Envelope{
+		ID:      "res-m1",
+		Type:    protocol.TypeJobResult,
+		JobID:   "job-m1",
+		SentAt:  protocol.NowRFC3339(),
+		Payload: json.RawMessage(`{"drive_file_id":"1DriveResM1"}`),
+	})
+	_ = m1Conn.WriteText(resRaw)
+	_ = readUntilType(t, m1Conn, protocol.TypeAck, 2*time.Second)
+	toTool := readUntilType(t, toolConn, protocol.TypeJobResult, 2*time.Second)
+	if toTool.JobID != "job-m1" || toTool.SourceDevice != "MUSE_01" {
+		t.Fatalf("expected source_device=MUSE_01 at tool, got %#v", toTool)
 	}
 }

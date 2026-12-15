@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +35,8 @@ type Server struct {
 	store     *store.QueueStore
 	startedAt time.Time
 	mu        sync.Mutex
-	peers     map[string]*peerConn // "tool" | "muse"
+	toolPeer  *peerConn
+	musePeers map[string]*peerConn // keyed by deviceID
 }
 
 func NewServer(cfg Config) (*Server, error) {
@@ -49,7 +51,7 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg:       cfg,
 		store:     st,
 		startedAt: time.Now().UTC(),
-		peers:     make(map[string]*peerConn),
+		musePeers: make(map[string]*peerConn),
 	}, nil
 }
 
@@ -60,24 +62,36 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+func (s *Server) onlineMuseDevicesLocked() []string {
+	devices := make([]string, 0, len(s.musePeers))
+	for id := range s.musePeers {
+		devices = append(devices, id)
+	}
+	sort.Strings(devices)
+	return devices
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	s.mu.Lock()
-	toolOnline := s.peers["tool"] != nil
-	museOnline := s.peers["muse"] != nil
+	toolOnline := s.toolPeer != nil
+	museDevices := s.onlineMuseDevicesLocked()
 	s.mu.Unlock()
+	museOnline := len(museDevices) > 0
 	toMuse, toTool := s.store.Counts()
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":             true,
 		"app":            "MuseBridgeRelay",
-		"version":        "1.0.0",
+		"version":        "1.1.0",
 		"tool_connected": toolOnline,
 		"muse_connected": museOnline,
+		"muse_devices":   museDevices,
+		"muse_count":     len(museDevices),
 		"queued_to_muse": toMuse,
 		"queued_to_tool": toTool,
 		"uptime_secs":    int(time.Since(s.startedAt).Seconds()),
@@ -123,6 +137,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	if role == "muse" && deviceID == "" {
+		deviceID = "muse-default"
+	}
 	token := extractToken(r)
 	if code, msg := s.authorize(role, token, deviceID); code != http.StatusOK {
 		http.Error(w, msg, code)
@@ -136,9 +153,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	peer := &peerConn{role: role, deviceID: deviceID, conn: conn}
+	var prev *peerConn
 	s.mu.Lock()
-	prev := s.peers[role]
-	s.peers[role] = peer
+	if role == "tool" {
+		prev = s.toolPeer
+		s.toolPeer = peer
+	} else {
+		prev = s.musePeers[deviceID]
+		s.musePeers[deviceID] = peer
+	}
 	s.mu.Unlock()
 	if prev != nil {
 		_ = prev.conn.Close()
@@ -146,23 +169,42 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		s.mu.Lock()
-		if s.peers[role] == peer {
-			delete(s.peers, role)
+		changed := false
+		if role == "tool" {
+			if s.toolPeer == peer {
+				s.toolPeer = nil
+			}
+		} else if s.musePeers[deviceID] == peer {
+			delete(s.musePeers, deviceID)
+			changed = true
 		}
 		s.mu.Unlock()
 		_ = conn.Close()
+		if changed {
+			s.notifyToolPresence()
+		}
 	}()
 
 	inboundDir := store.DirToTool
+	var pending []protocol.Envelope
 	if role == "muse" {
 		inboundDir = store.DirToMuse
+		pending = s.store.PendingForDevice(inboundDir, deviceID)
+	} else {
+		pending = s.store.Pending(inboundDir)
 	}
 
-	// Flush pending messages stored while this role was offline.
-	for _, pending := range s.store.Pending(inboundDir) {
-		if err := sendEnvelope(conn, pending); err != nil {
+	// Flush pending messages stored while this peer was offline.
+	for _, item := range pending {
+		if err := sendEnvelope(conn, item); err != nil {
 			return
 		}
+	}
+
+	if role == "tool" {
+		s.sendPresenceTo(conn)
+	} else {
+		s.notifyToolPresence()
 	}
 
 	stopHB := make(chan struct{})
@@ -217,23 +259,68 @@ func (s *Server) sendAck(conn *ws.Conn, ackID, status, reason string) {
 	_ = sendEnvelope(conn, ackEnv)
 }
 
-func (s *Server) getPeer(role string) *peerConn {
+func (s *Server) sendPresenceTo(conn *ws.Conn) {
+	if conn == nil {
+		return
+	}
+	s.mu.Lock()
+	toolOnline := s.toolPeer != nil
+	museDevices := s.onlineMuseDevicesLocked()
+	s.mu.Unlock()
+	payload, _ := json.Marshal(protocol.PresencePayload{
+		ToolOnline:        toolOnline,
+		MuseOnline:        len(museDevices) > 0,
+		OnlineMuseDevices: museDevices,
+		ServerTime:        protocol.NowRFC3339(),
+	})
+	_ = sendEnvelope(conn, protocol.Envelope{
+		ID:      protocol.NewID("pres"),
+		Type:    protocol.TypePresence,
+		SentAt:  protocol.NowRFC3339(),
+		Payload: payload,
+	})
+}
+
+func (s *Server) notifyToolPresence() {
+	s.mu.Lock()
+	tool := s.toolPeer
+	s.mu.Unlock()
+	if tool != nil {
+		s.sendPresenceTo(tool.conn)
+	}
+}
+
+func (s *Server) getToolPeer() *peerConn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.peers[role]
+	return s.toolPeer
+}
+
+func (s *Server) getMusePeer(targetDevice string) *peerConn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if targetDevice != "" {
+		return s.musePeers[targetDevice]
+	}
+	if len(s.musePeers) == 0 {
+		return nil
+	}
+	devices := s.onlineMuseDevicesLocked()
+	return s.musePeers[devices[0]]
 }
 
 func (s *Server) dispatchInbound(peer *peerConn, inboundDir string, env protocol.Envelope) {
 	switch env.Type {
 	case protocol.TypePing:
 		s.mu.Lock()
-		toolOnline := s.peers["tool"] != nil
-		museOnline := s.peers["muse"] != nil
+		toolOnline := s.toolPeer != nil
+		museDevices := s.onlineMuseDevicesLocked()
 		s.mu.Unlock()
 		payload, _ := json.Marshal(protocol.PongPayload{
-			ToolOnline: toolOnline,
-			MuseOnline: museOnline,
-			ServerTime: protocol.NowRFC3339(),
+			ToolOnline:        toolOnline,
+			MuseOnline:        len(museDevices) > 0,
+			OnlineMuseDevices: museDevices,
+			ServerTime:        protocol.NowRFC3339(),
 		})
 		_ = sendEnvelope(peer.conn, protocol.Envelope{
 			ID:      env.ID,
@@ -267,13 +354,16 @@ func (s *Server) dispatchInbound(peer *peerConn, inboundDir string, env protocol
 			return
 		}
 		s.sendAck(peer.conn, env.ID, "received", "")
-		if target := s.getPeer("muse"); target != nil {
+		if target := s.getMusePeer(strings.TrimSpace(env.TargetDevice)); target != nil {
 			_ = sendEnvelope(target.conn, env)
 		}
 		return
 	}
 
 	if peer.role == "muse" && protocol.IsMuseToTool(env.Type) {
+		if env.SourceDevice == "" {
+			env.SourceDevice = peer.deviceID
+		}
 		dup, err := s.store.Enqueue(store.DirToTool, env)
 		if err != nil {
 			s.sendAck(peer.conn, env.ID, "rejected", err.Error())
@@ -284,7 +374,7 @@ func (s *Server) dispatchInbound(peer *peerConn, inboundDir string, env protocol
 			return
 		}
 		s.sendAck(peer.conn, env.ID, "received", "")
-		if target := s.getPeer("tool"); target != nil {
+		if target := s.getToolPeer(); target != nil {
 			_ = sendEnvelope(target.conn, env)
 		}
 		return
@@ -295,11 +385,15 @@ func (s *Server) dispatchInbound(peer *peerConn, inboundDir string, env protocol
 
 func (s *Server) CloseAll() {
 	s.mu.Lock()
-	peers := make([]*peerConn, 0, len(s.peers))
-	for _, p := range s.peers {
+	var peers []*peerConn
+	if s.toolPeer != nil {
+		peers = append(peers, s.toolPeer)
+		s.toolPeer = nil
+	}
+	for _, p := range s.musePeers {
 		peers = append(peers, p)
 	}
-	s.peers = make(map[string]*peerConn)
+	s.musePeers = make(map[string]*peerConn)
 	s.mu.Unlock()
 	for _, p := range peers {
 		_ = p.conn.Close()

@@ -150,6 +150,22 @@ func (s *QueueStore) Pending(direction string) []protocol.Envelope {
 	return out
 }
 
+func (s *QueueStore) PendingForDevice(direction, deviceID string) []protocol.Envelope {
+	if direction == DirToTool {
+		return s.Pending(direction)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]protocol.Envelope, 0, len(s.state.ToMuse))
+	for _, env := range s.state.ToMuse {
+		if env.TargetDevice == "" || env.TargetDevice == deviceID {
+			out = append(out, env)
+		}
+	}
+	return out
+}
+
 func (s *QueueStore) Ack(direction, msgID string) bool {
 	if msgID == "" {
 		return false
