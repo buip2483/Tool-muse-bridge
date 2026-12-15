@@ -39,21 +39,82 @@ func main() {
 	queueDir := flag.String("queue-dir", envStr("BRIDGE_QUEUE_DIR", "./muse_queue"), "Local queue directory")
 	pollSecs := flag.Int("poll-secs", envInt("BRIDGE_POLL_SECS", 5), "Inbox poll interval in seconds")
 	hbSecs := flag.Int("heartbeat-secs", envInt("BRIDGE_HEARTBEAT_SECS", 25), "Heartbeat interval in seconds")
-	wakeCmd := flag.String("wake-cmd", os.Getenv("BRIDGE_WAKE_CMD"), "Optional wake command when inbox has pending jobs")
+	wakeCmd := flag.String("wake-cmd", envStr("BRIDGE_WAKE_CMD", ""), "Optional wake command when inbox has pending jobs")
+	configFile := flag.String("config", os.Getenv("BRIDGE_CONFIG_FILE"), "Optional saved config JSON path")
+	tokenFile := flag.String("token-file", os.Getenv("BRIDGE_TOKEN_FILE"), "Optional token file path")
+	installAutostart := flag.Bool("install-autostart", false, "Register auto-restart on boot/reset, start daemon and exit")
+	saveToken := flag.Bool("save-token", false, "Save token into <queue-dir>/.bridge_token (0600) during -install-autostart")
+	noStart := flag.Bool("no-start", false, "Skip starting background daemon during -install-autostart")
 	mockMuse := flag.Bool("mock-muse", false, "Simulate Muse execution for local end-to-end testing")
 	benchPings := flag.Int("benchmark-pings", 0, "Run N ping roundtrips to measure p50/p95 latency and exit")
 	flag.Parse()
 
-	l, err := listener.New(listener.Config{
-		RelayURL:  *relayURL,
-		Token:     *token,
-		DeviceID:  *deviceID,
-		QueueDir:  *queueDir,
-		PollEvery: time.Duration(*pollSecs) * time.Second,
-		Heartbeat: time.Duration(*hbSecs) * time.Second,
-		WakeCmd:   *wakeCmd,
+	explicitFlags := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) { explicitFlags[f.Name] = true })
+
+	effRelay := *relayURL
+	effDevice := *deviceID
+	effQueue := *queueDir
+	effPoll := *pollSecs
+	effHB := *hbSecs
+	effWake := *wakeCmd
+
+	if strings.TrimSpace(*configFile) != "" {
+		sc, err := listener.LoadSavedConfig(*configFile)
+		if err != nil {
+			log.Fatalf("load config %s failed: %v", *configFile, err)
+		}
+		if !explicitFlags["relay-url"] && sc.RelayURL != "" {
+			effRelay = sc.RelayURL
+		}
+		if !explicitFlags["device-id"] && sc.DeviceID != "" {
+			effDevice = sc.DeviceID
+		}
+		if !explicitFlags["queue-dir"] && sc.QueueDir != "" {
+			effQueue = sc.QueueDir
+		}
+		if !explicitFlags["poll-secs"] && sc.PollSecs > 0 {
+			effPoll = sc.PollSecs
+		}
+		if !explicitFlags["heartbeat-secs"] && sc.HeartbeatSecs > 0 {
+			effHB = sc.HeartbeatSecs
+		}
+		if !explicitFlags["wake-cmd"] && sc.WakeCmd != "" {
+			effWake = sc.WakeCmd
+		}
+	}
+
+	effToken := strings.TrimSpace(*token)
+	if effToken == "" && strings.TrimSpace(*tokenFile) != "" {
+		effToken = listener.ReadTokenFile(*tokenFile)
+	}
+
+	cfg := listener.Config{
+		RelayURL:  effRelay,
+		Token:     effToken,
+		DeviceID:  effDevice,
+		QueueDir:  effQueue,
+		PollEvery: time.Duration(effPoll) * time.Second,
+		Heartbeat: time.Duration(effHB) * time.Second,
+		WakeCmd:   effWake,
 		MockMuse:  *mockMuse,
-	})
+	}
+
+	if *installAutostart {
+		exePath, err := os.Executable()
+		if err != nil || exePath == "" {
+			exePath = os.Args[0]
+		}
+		rep, err := listener.InstallAutostart(cfg, exePath, *saveToken, !*noStart, "")
+		if err != nil {
+			log.Fatalf("install autostart failed: %v", err)
+		}
+		out, _ := json.MarshalIndent(rep, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
+
+	l, err := listener.New(cfg)
 	if err != nil {
 		log.Fatalf("init listener failed: %v", err)
 	}

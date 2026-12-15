@@ -175,6 +175,7 @@ func (l *Listener) Run(ctx context.Context) error {
 		}
 		backoff = time.Second
 		log.Printf("listener connected to relay as %s", l.cfg.DeviceID)
+		go l.processInboxOnce()
 		_ = l.serveConnection(ctx, conn)
 		_ = conn.Close()
 	}
@@ -186,23 +187,50 @@ func (l *Listener) serveConnection(ctx context.Context, conn *ws.Conn) error {
 
 	outErr := make(chan error, 2)
 
-	// Heartbeat loop
+	// Heartbeat loop with active pong liveness check for fast reconnect after VM/network resets
 	go func() {
 		ticker := time.NewTicker(l.cfg.Heartbeat)
 		defer ticker.Stop()
+		pongWait := l.cfg.Heartbeat
+		if pongWait > 15*time.Second {
+			pongWait = 15 * time.Second
+		}
+		if pongWait < 3*time.Second {
+			pongWait = 3 * time.Second
+		}
 		for {
 			select {
 			case <-connCtx.Done():
 				return
 			case <-ticker.C:
+				pingID := protocol.NewID("ping")
+				ch := make(chan time.Time, 1)
+				l.pongMu.Lock()
+				l.pongCh[pingID] = ch
+				l.pongMu.Unlock()
+
 				pingEnv := protocol.Envelope{
-					ID:     protocol.NewID("ping"),
+					ID:     pingID,
 					Type:   protocol.TypePing,
 					SentAt: protocol.NowRFC3339(),
 				}
 				raw, _ := json.Marshal(pingEnv)
 				if err := conn.WriteText(raw); err != nil {
+					l.pongMu.Lock()
+					delete(l.pongCh, pingID)
+					l.pongMu.Unlock()
 					outErr <- err
+					return
+				}
+				select {
+				case <-connCtx.Done():
+					return
+				case <-ch:
+				case <-time.After(pongWait):
+					l.pongMu.Lock()
+					delete(l.pongCh, pingID)
+					l.pongMu.Unlock()
+					outErr <- errors.New("heartbeat pong timeout")
 					return
 				}
 			}
