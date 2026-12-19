@@ -1,0 +1,24 @@
+{{template "head" "Prompt & Skill"}}{{template "header" "content"}}
+<main class="shell main">
+  <div class="headline"><div><p class="eyebrow">NỘI DUNG BRIDGE</p><h1>Quản lý Prompt &amp; Skill</h1><p class="muted intro">Chỉnh mẫu dùng chung để sao chép hướng dẫn đúng cho từng tài khoản Muse.</p></div><a class="btn" href="/admin/">← Tài khoản</a></div>
+  {{if .Saved}}<p class="notice success" role="status">Đã lưu. Các lượt Copy Skill mới sẽ dùng nội dung này.</p>{{end}}
+  {{if .Volatile}}<p class="notice warning">Chưa cấu hình BRIDGE_DATA_DIR. Nội dung chỉ tồn tại đến khi Relay khởi động lại.</p>{{end}}
+  <div class="editor-layout">
+    <section class="panel editor" aria-labelledby="edit-title"><div class="panel-top"><div><h2 id="edit-title">Mẫu đang dùng</h2><p class="muted">Chỉnh nội dung và lưu vào Relay.</p></div><span class="badge neutral">Phiên bản {{.Value.Revision}}</span></div>
+      <form method="post" action="/admin/content" id="template-editor">
+        <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="revision" value="{{.Value.Revision}}">
+        <div class="editor-body"><div class="tabs" id="edit-tabs" role="group" aria-label="Chọn nội dung chỉnh sửa" hidden><button class="chip" type="button" data-edit-tab="prompt-panel" aria-pressed="true" aria-controls="prompt-panel">Prompt mở đầu</button><button class="chip" type="button" data-edit-tab="skill-panel" aria-pressed="false" aria-controls="skill-panel">Skill thực thi</button></div>
+          <div id="prompt-panel" data-edit-panel><label for="prompt">Prompt mở đầu</label><textarea id="prompt" name="prompt" rows="12" spellcheck="false">{{.Value.Prompt}}</textarea></div>
+          <div id="skill-panel" data-edit-panel><label for="skill">Skill thực thi</label><textarea id="skill" name="skill" rows="16" required spellcheck="false">{{.Value.Skill}}</textarea></div>
+          <div class="folders"><label for="input_folder">Mẫu thư mục đầu vào<input id="input_folder" name="input_folder" value="{{.Value.InputFolder}}" required></label><label for="output_folder">Mẫu thư mục đầu ra<input id="output_folder" name="output_folder" value="{{.Value.OutputFolder}}" required></label></div>
+        </div><div class="panel-foot"><span id="edit-state" aria-live="polite">Không tự gửi nội dung cho Muse.</span><button class="btn primary" type="submit" name="action" value="save">Lưu Prompt &amp; Skill</button></div>
+      </form>
+    </section>
+    <aside class="side"><section class="panel side-panel"><h2>Xem trước theo tài khoản</h2><p class="muted">Kiểm tra nội dung đã điền Bridge ID và thư mục từ bản nháp đang sửa.</p>
+      {{if .Accounts}}<div id="preview-controls" hidden><label for="preview-account">Tài khoản Muse</label><select id="preview-account">{{range .Accounts}}<option value="{{.ID}}">{{.ID}}</option>{{end}}</select><button class="btn copy" type="button" id="preview-open">Xem bản nháp</button></div><p><a class="btn" id="saved-preview" href="/admin/copy?account={{(index .Accounts 0).ID}}">Xem bản đã lưu</a></p>{{else}}<p class="muted">Chưa có tài khoản để xem trước.</p>{{end}}
+      </section><section class="panel side-panel"><h2>Biến chèn</h2><div class="vars"><code>{{"{{ACCOUNT_ID}}"}}</code><code>{{"{{INPUT_FOLDER}}"}}</code><code>{{"{{OUTPUT_FOLDER}}"}}</code></div><p class="muted">ID thư mục trong job ToolMuse được ưu tiên. Không dán mật khẩu hoặc token vào đây.</p></section>
+      <details class="panel side-panel"><summary>Khôi phục mẫu đi kèm Relay</summary><p class="muted">Thao tác này thay prompt, Skill và mẫu thư mục đang lưu.</p><form method="post" action="/admin/content"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="revision" value="{{.Value.Revision}}"><button class="btn danger" type="submit" name="action" value="restore">Xác nhận khôi phục</button></form></details>
+    </aside>
+  </div>
+  <dialog id="draft-preview" aria-labelledby="draft-title"><div class="dialog-inner"><div class="headline"><div><p class="eyebrow">BẢN NHÁP CHƯA LƯU</p><h2 id="draft-title">Xem trước</h2></div><form method="dialog"><button class="btn" type="submit">Đóng</button></form></div><textarea id="draft-text" aria-label="Prompt và Skill đã điền" rows="16" readonly></textarea><div class="dialog-actions"><button class="btn primary" type="button" data-copy-target="draft-text">Copy Prompt + Skill</button><span class="muted" data-dialog-status role="status"></span></div></div></dialog>
+</main>{{template "footer"}}

@@ -54,10 +54,13 @@ func TestAdminContentCopyEditAndRestore(t *testing.T) {
 		}
 		return m[1]
 	}
-	for _, path := range []string{"/admin/content", "/admin/copy?account=MUSE_01&format=text", "/admin/clipboard.js"} {
+	for _, path := range []string{"/admin/content", "/admin/copy?account=MUSE_01&format=text", "/admin/clipboard.js", "/admin/ui.css"} {
 		expect(adminRequest(h, "GET", path, "", ""), 401)
 	}
-	expect(get("/admin/"), 200, "Copy Skill", "account=MUSE_01", "account=MUSE_05", "/admin/content")
+	expect(get("/admin/"), 200, "Copy Skill", "account=MUSE_01", "account=MUSE_05", "/admin/content", `/admin/ui.css`)
+	expect(get("/admin/ui.css"), 200, "color-scheme:dark")
+	expect(get("/admin/clipboard.js"), 200, "showModal")
+	expect(get("/admin/content"), 200, `data-edit-tab="skill-panel"`, `id="draft-preview"`, `<option value="MUSE_05">MUSE_05</option>`)
 	expect(get("/admin/copy?account=MUSE_99"), 404)
 	expect(get("/admin/copy?account=MUSE_01&format=text"), 200, "`MUSE_01`", "inputs/MUSE_01", "outputs/MUSE_01", "video_weekly_limit", "attempt_id")
 

@@ -141,15 +141,23 @@ func TestAdminQuotaReportSurvivesAcknowledgementAndRestart(t *testing.T) {
 			t.Fatalf("admin response: %d", page.Code)
 		}
 		body := page.Body.String()
+		online := "false"
+		if connection == "Trực tuyến" {
+			online = "true"
+		}
 		for _, want := range []string{
-			"offline-account</th><td>Ngoại tuyến</td><td>Chưa có báo cáo hết hạn mức",
-			"other-account</th><td>" + connection + "</td><td>Chưa có báo cáo hết hạn mức",
-			"future-account</th><td>" + connection + "</td><td>Báo hết hạn mức — đang chờ đặt lại</td><td>" + future.UTC().Format(time.RFC3339),
-			"past-account</th><td>" + connection + "</td><td>Đã qua thời điểm đặt lại báo cáo — chưa xác minh hạn mức</td><td>" + past.Format(time.RFC3339),
-			"unknown-account</th><td>" + connection + "</td><td>Báo hết hạn mức — tạm giữ đến khi xác minh</td><td>Chưa rõ",
+			`data-account="offline-account" data-connected="false" data-quota=""`,
+			`data-account="other-account" data-connected="` + online + `" data-quota=""`,
+			`data-account="future-account" data-connected="` + online + `" data-quota="limited"`,
+			`data-account="past-account" data-connected="` + online + `" data-quota="past"`,
+			`data-account="unknown-account" data-connected="` + online + `" data-quota="limited"`,
+			`datetime="` + future.UTC().Format(time.RFC3339) + `">` + future.Format("15:04 · 02/01/2006"),
+			`datetime="` + past.Format(time.RFC3339) + `">` + past.In(future.Location()).Format("15:04 · 02/01/2006"),
+			"Báo hết hạn mức — tạm giữ đến khi xác minh", "Chưa rõ", "Giờ Việt Nam (UTC+7)",
+			"Tổng tài khoản", `data-filter="limited"`, `id="account-search"`,
 		} {
 			if !strings.Contains(body, want) {
-				t.Errorf("expected %q in dashboard: %s", want, body)
+				t.Errorf("expected %q in dashboard", want)
 			}
 		}
 		for _, forbidden := range []string{"sensitive payload text", "bridge-token", "admin-password", "report-future", "tool-device"} {

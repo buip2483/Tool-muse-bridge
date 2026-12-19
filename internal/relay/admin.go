@@ -9,47 +9,27 @@ import (
 )
 
 type adminAccountRow struct {
-	ID         string
-	Online     bool
-	Quota      string
-	ResetAt    string
-	ReportedAt string
+	ID          string
+	Online      bool
+	Quota       string
+	ResetAt     string
+	ReportedAt  string
+	QuotaKind   string
+	ResetISO    string
+	ReportedISO string
 }
 
-var adminPage = template.Must(template.New("admin").Parse(`<!doctype html>
-<html lang="vi">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Muse Bridge — Hạn mức video hằng tuần</title>
-<style>
-body{font:1rem/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:64rem}
-section{overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.65rem;border-bottom:1px solid #aaa;vertical-align:top}
-</style>
-<script src="/admin/clipboard.js" defer></script>
-</head>
-<body>
-<main>
-<h1>Muse Bridge — Hạn mức video hằng tuần</h1>
-<p>Hạn mức hiển thị theo báo cáo mới nhất từ mỗi thiết bị Muse, không phải kết quả kiểm tra trực tiếp hay quyết định lập lịch. Thời gian theo UTC.</p>
-<p><a href="/admin/content">Quản lý Prompt &amp; Skill</a></p>
-<p id="copy-status" role="status"></p>
-<section aria-label="Tài khoản Muse">
-<table>
-<thead><tr><th scope="col">ID tài khoản</th><th scope="col">Kết nối</th><th scope="col">Hạn mức báo cáo</th><th scope="col">Thời điểm đặt lại</th><th scope="col">Nhận báo cáo lúc</th><th scope="col">Skill</th></tr></thead>
-<tbody>
-{{range .}}<tr><th scope="row">{{.ID}}</th><td>{{if .Online}}Trực tuyến{{else}}Ngoại tuyến{{end}}</td><td>{{.Quota}}</td><td>{{.ResetAt}}</td><td>{{.ReportedAt}}</td><td><a href="/admin/copy?account={{.ID}}" data-copy-account="{{.ID}}">Copy Skill</a></td></tr>
-{{else}}<tr><td colspan="6">Chưa có tài khoản Muse được cấu hình, kết nối hoặc gửi báo cáo.</td></tr>{{end}}
-</tbody>
-</table>
-</section>
-</main>
-</body>
-</html>`))
+var adminPage = template.Must(template.New("accounts.html").ParseFS(adminUI, "adminui/accounts.html", "adminui/shared.html"))
+
+var vietnamTime = time.FixedZone("Vietnam", 7*60*60)
+
+func adminDisplayTime(t time.Time) string {
+	return t.In(vietnamTime).Format("15:04 · 02/01/2006")
+}
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if strings.TrimSpace(s.cfg.AdminPassword) == "" {
@@ -80,7 +60,22 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) || !adminMethod(w, r, "GET, HEAD") {
 		return
 	}
-	serveAdminTemplate(w, r, adminPage, s.adminAccountRows(time.Now().UTC()))
+	rows := s.adminAccountRows(time.Now().UTC())
+	view := struct {
+		Rows                     []adminAccountRow
+		Online, Offline, Limited int
+	}{Rows: rows}
+	for _, row := range rows {
+		if row.Online {
+			view.Online++
+		} else {
+			view.Offline++
+		}
+		if row.QuotaKind == "limited" {
+			view.Limited++
+		}
+	}
+	serveAdminTemplate(w, r, adminPage, view)
 }
 
 func (s *Server) adminAccountRows(now time.Time) []adminAccountRow {
@@ -106,17 +101,25 @@ func (s *Server) adminAccountRows(now time.Time) []adminAccountRow {
 	for id, isOnline := range devices {
 		row := adminAccountRow{ID: id, Online: isOnline, Quota: "Chưa có báo cáo hết hạn mức", ResetAt: "—", ReportedAt: "—"}
 		if report, ok := reports[id]; ok {
-			row.ReportedAt = report.ReportedAt.UTC().Format(time.RFC3339)
+			row.ReportedAt = adminDisplayTime(report.ReportedAt)
+			row.ReportedISO = report.ReportedAt.UTC().Format(time.RFC3339)
+			if !report.ResetAt.IsZero() {
+				row.ResetISO = report.ResetAt.UTC().Format(time.RFC3339Nano)
+				row.ResetAt = adminDisplayTime(report.ResetAt)
+			}
 			switch {
 			case report.ResetAt.IsZero():
+				row.QuotaKind = "limited"
 				row.Quota = "Báo hết hạn mức — tạm giữ đến khi xác minh"
 				row.ResetAt = "Chưa rõ"
 			case !now.Before(report.ResetAt):
+				row.QuotaKind = "past"
 				row.Quota = "Đã qua thời điểm đặt lại báo cáo — chưa xác minh hạn mức"
-				row.ResetAt = report.ResetAt.UTC().Format(time.RFC3339Nano)
+
 			default:
+				row.QuotaKind = "limited"
 				row.Quota = "Báo hết hạn mức — đang chờ đặt lại"
-				row.ResetAt = report.ResetAt.UTC().Format(time.RFC3339Nano)
+
 			}
 		}
 		rows = append(rows, row)

@@ -1,0 +1,20 @@
+{{template "head" "Tài khoản"}}{{template "header" "accounts"}}
+<main class="shell main">
+  <div class="headline"><div><p class="eyebrow">TỔNG QUAN RELAY</p><h1>Tài khoản Muse</h1><p class="muted intro">Theo dõi kết nối Listener, báo cáo hạn mức video tuần và cập nhật Skill cho từng tài khoản.</p></div><a class="btn primary" href="/admin/content">Quản lý Prompt &amp; Skill <span aria-hidden="true">↗</span></a></div>
+  <section class="stats" aria-label="Tổng quan tài khoản">
+    <article class="stat"><span class="metric">Tổng tài khoản</span><strong>{{len .Rows}}</strong><small>Thiết bị Muse được liệt kê</small></article>
+    <article class="stat"><span class="metric"><i class="dot green"></i> Trực tuyến</span><strong>{{.Online}}</strong><small>Listener đang kết nối</small></article>
+    <article class="stat"><span class="metric"><i class="dot grey"></i> Ngoại tuyến</span><strong>{{.Offline}}</strong><small>Chưa kết nối Relay</small></article>
+    <article class="stat"><span class="metric"><i class="dot amber"></i> Báo hết hạn mức</span><strong>{{.Limited}}</strong><small>Chưa đến giờ reset hoặc chưa rõ giờ</small></article>
+  </section>
+  <section class="panel" aria-labelledby="accounts-title">
+    <div class="panel-top"><div><h2 id="accounts-title">Danh sách tài khoản</h2><p class="muted">Trạng thái tại lúc tải trang <span aria-hidden="true">·</span> Giờ Việt Nam (UTC+7)</p></div><a class="btn" href="/admin/">Làm mới</a></div>
+    <div class="filters" id="account-filters" hidden><label class="search"><span class="sr-only">Tìm Bridge ID</span><input type="search" id="account-search" placeholder="Tìm theo Bridge ID…" maxlength="120"></label><div class="chips" role="group" aria-label="Lọc tài khoản"><button class="chip" type="button" data-filter="all" aria-pressed="true">Tất cả</button><button class="chip" type="button" data-filter="online" aria-pressed="false">Trực tuyến</button><button class="chip" type="button" data-filter="offline" aria-pressed="false">Ngoại tuyến</button><button class="chip" type="button" data-filter="limited" aria-pressed="false">Hết hạn mức</button></div></div>
+    <div class="table-wrap"><table><thead><tr><th scope="col">Bridge ID</th><th scope="col">Kết nối</th><th scope="col">Hạn mức video tuần</th><th scope="col">Giờ reset</th><th scope="col">Nhận báo cáo</th><th scope="col" class="actions">Thao tác</th></tr></thead><tbody>
+    {{range .Rows}}<tr data-account="{{.ID}}" data-connected="{{.Online}}" data-quota="{{.QuotaKind}}"><th scope="row"><span class="account-id">{{.ID}}</span></th><td><span class="badge {{if .Online}}ok{{else}}neutral{{end}}"><i class="dot" aria-hidden="true"></i>{{if .Online}}Trực tuyến{{else}}Ngoại tuyến{{end}}</span></td><td><span class="badge {{if eq .QuotaKind "limited"}}warn{{else}}neutral{{end}}">{{.Quota}}</span></td><td class="time">{{if .ResetISO}}<time datetime="{{.ResetISO}}">{{.ResetAt}}</time>{{else}}{{.ResetAt}}{{end}}</td><td class="time">{{if .ReportedISO}}<time datetime="{{.ReportedISO}}">{{.ReportedAt}}</time>{{else}}—{{end}}</td><td class="actions"><a class="btn copy" href="/admin/copy?account={{.ID}}" data-copy-account="{{.ID}}">Copy Skill</a></td></tr>
+    {{else}}<tr><td colspan="6" class="empty">Chưa có tài khoản Muse được cấu hình hoặc kết nối.</td></tr>{{end}}
+    <tr id="filter-empty" hidden><td colspan="6" class="empty">Không tìm thấy tài khoản phù hợp.</td></tr></tbody></table></div>
+    <div class="panel-foot"><span id="visible-count" aria-live="polite">{{len .Rows}} tài khoản</span><span>Báo cáo hạn mức không phải kiểm tra trực tiếp từ Muse.</span></div>
+  </section>
+  <p id="copy-status" class="toast" role="status"></p>
+</main>{{template "footer"}}

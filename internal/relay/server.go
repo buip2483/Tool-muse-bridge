@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/content", s.handleAdminContent)
 	mux.HandleFunc("/admin/copy", s.handleAdminCopy)
 	mux.HandleFunc("/admin/clipboard.js", s.handleAdminClipboard)
+	mux.HandleFunc("/admin/ui.css", s.handleAdminCSS)
 	return mux
 }
 

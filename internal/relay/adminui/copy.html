@@ -1,0 +1,6 @@
+{{template "head" "Copy Skill"}}{{template "header" ""}}
+<main class="shell main">
+  <div class="headline"><div><p class="eyebrow">BẢN ĐÃ LƯU</p><h1>Copy Skill <span class="account-id">{{.ID}}</span></h1><p class="muted intro">Dán nội dung vào chat của đúng tài khoản Muse. Không cần cài lại Listener.</p></div><a class="btn" href="/admin/">← Tài khoản</a></div>
+  <section class="panel editor"><div class="panel-top"><div><h2>Prompt + Skill</h2><p class="muted">Bridge ID và tên thư mục đã được điền.</p></div><button class="btn primary" type="button" data-copy-target="copy-text">Copy Prompt + Skill</button></div><div class="editor-body"><textarea id="copy-text" aria-label="Prompt và Skill đã điền" rows="22" readonly spellcheck="false">{{.Text}}</textarea></div></section>
+  <p id="copy-status" class="toast" role="status"></p>
+</main>{{template "footer"}}
