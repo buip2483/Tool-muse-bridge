@@ -20,9 +20,11 @@ const (
 )
 
 type persistedState struct {
-	ToMuse []protocol.Envelope `json:"to_muse"`
-	ToTool []protocol.Envelope `json:"to_tool"`
-	Seen   map[string]int64    `json:"seen"`
+	AdminContent      AdminContent                `json:"admin_content,omitzero"`
+	ToMuse            []protocol.Envelope         `json:"to_muse"`
+	ToTool            []protocol.Envelope         `json:"to_tool"`
+	Seen              map[string]int64            `json:"seen"`
+	VideoQuotaReports map[string]VideoQuotaReport `json:"video_quota_reports,omitempty"`
 }
 
 type QueueStore struct {
@@ -126,12 +128,38 @@ func (s *QueueStore) Enqueue(direction string, env protocol.Envelope) (duplicate
 		s.state.Seen[env.ID] = now.Unix()
 	}
 
+	var previousReport VideoQuotaReport
+	var hadReport, changedReport bool
 	if direction == DirToMuse {
 		s.state.ToMuse = append(s.state.ToMuse, env)
 	} else {
 		s.state.ToTool = append(s.state.ToTool, env)
+		if report, ok := videoQuotaReport(env, now); ok {
+			if s.state.VideoQuotaReports == nil {
+				s.state.VideoQuotaReports = make(map[string]VideoQuotaReport)
+			}
+			previousReport, hadReport = s.state.VideoQuotaReports[env.SourceDevice]
+			s.state.VideoQuotaReports[env.SourceDevice] = report
+			changedReport = true
+		}
 	}
 	if err := s.saveLocked(); err != nil {
+		// A rejected message can be retried; do not leave its queue entry or report in memory.
+		if env.ID != "" {
+			delete(s.state.Seen, env.ID)
+		}
+		if direction == DirToMuse {
+			s.state.ToMuse = s.state.ToMuse[:len(s.state.ToMuse)-1]
+		} else {
+			s.state.ToTool = s.state.ToTool[:len(s.state.ToTool)-1]
+		}
+		if changedReport {
+			if hadReport {
+				s.state.VideoQuotaReports[env.SourceDevice] = previousReport
+			} else {
+				delete(s.state.VideoQuotaReports, env.SourceDevice)
+			}
+		}
 		return false, err
 	}
 	return false, nil

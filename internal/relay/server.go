@@ -1,7 +1,9 @@
 package relay
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -25,6 +27,8 @@ type Config struct {
 	Heartbeat      time.Duration
 	DataDir        string
 	DownloadsDir   string
+	AdminPassword  string
+	AdminAccounts  []string
 }
 
 type peerConn struct {
@@ -37,6 +41,7 @@ type Server struct {
 	cfg       Config
 	store     *store.QueueStore
 	startedAt time.Time
+	adminCSRF string
 	mu        sync.Mutex
 	toolPeer  *peerConn
 	musePeers map[string]*peerConn // keyed by deviceID
@@ -50,7 +55,14 @@ func NewServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	var csrf [32]byte
+	if strings.TrimSpace(cfg.AdminPassword) != "" {
+		if _, err := rand.Read(csrf[:]); err != nil {
+			return nil, err
+		}
+	}
 	return &Server{
+		adminCSRF: hex.EncodeToString(csrf[:]),
 		cfg:       cfg,
 		store:     st,
 		startedAt: time.Now().UTC(),
@@ -63,6 +75,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/downloads/", s.handleDownloads)
+	mux.HandleFunc("/admin/{$}", s.handleAdmin)
+	mux.HandleFunc("/admin/content", s.handleAdminContent)
+	mux.HandleFunc("/admin/copy", s.handleAdminCopy)
+	mux.HandleFunc("/admin/clipboard.js", s.handleAdminClipboard)
 	return mux
 }
 
@@ -384,6 +400,7 @@ func (s *Server) dispatchInbound(peer *peerConn, inboundDir string, env protocol
 	}
 
 	if peer.role == "tool" && protocol.IsToolToMuse(env.Type) {
+		env.SourceDevice = peer.deviceID
 		dup, err := s.store.Enqueue(store.DirToMuse, env)
 		if err != nil {
 			s.sendAck(peer.conn, env.ID, "rejected", err.Error())
@@ -401,9 +418,7 @@ func (s *Server) dispatchInbound(peer *peerConn, inboundDir string, env protocol
 	}
 
 	if peer.role == "muse" && protocol.IsMuseToTool(env.Type) {
-		if env.SourceDevice == "" {
-			env.SourceDevice = peer.deviceID
-		}
+		env.SourceDevice = peer.deviceID
 		dup, err := s.store.Enqueue(store.DirToTool, env)
 		if err != nil {
 			s.sendAck(peer.conn, env.ID, "rejected", err.Error())

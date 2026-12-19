@@ -175,7 +175,10 @@ func TestRelayPersistenceDedupAndExpiry(t *testing.T) {
 	_ = museConn.WriteText(museAckRaw)
 
 	time.Sleep(100 * time.Millisecond)
-	hResp, _ := http.Get(ts2.URL + "/health")
+	hResp, err := http.Get(ts2.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer hResp.Body.Close()
 	var health map[string]any
 	_ = json.NewDecoder(hResp.Body).Decode(&health)

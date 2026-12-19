@@ -67,6 +67,8 @@ func main() {
 		Heartbeat:      time.Duration(*hbSecs) * time.Second,
 		DataDir:        *dataDir,
 		DownloadsDir:   *downloadsDir,
+		AdminPassword:  os.Getenv("BRIDGE_ADMIN_PASSWORD"),
+		AdminAccounts:  strings.Split(os.Getenv("BRIDGE_ADMIN_ACCOUNTS"), ","),
 	})
 	if err != nil {
 		log.Fatalf("init relay failed: %v", err)
